@@ -27,8 +27,7 @@ jobs:
     timeout-minutes: 3
 
     env:
-      SEND_CHANNEL_MESSAGE: ${{ github.event_name == 'schedule' || inputs.send_message }}
-      FORCE_CHANNEL_MESSAGE: ${{ github.event_name == 'workflow_dispatch' && inputs.send_message }}
+      SEND_CHANNEL_MESSAGE: ${{ inputs.send_message }}
 
     steps:
       - name: Check out repository

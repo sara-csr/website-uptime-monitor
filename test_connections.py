@@ -1,4 +1,3 @@
-
 import json
 import os
 import time
@@ -19,7 +18,6 @@ TOKEN_FILE = BASE_DIR / "zoho_tokens.json"
 STATE_FILE = BASE_DIR / "state.json"
 
 UPTIME_API = "https://api.uptimerobot.com/v2/getMonitors"
-
 ZOHO_TOKEN_API = "https://accounts.zoho.com/oauth/v2/token"
 
 CLIQ_API = (
@@ -60,8 +58,17 @@ def post_form(url, values):
 
     try:
         with urlopen(request, timeout=30) as response:
-            response_body = response.read().decode("utf-8")
+            response_body = response.read().decode(
+                "utf-8",
+                errors="replace"
+            )
+
+        try:
             return json.loads(response_body)
+        except json.JSONDecodeError as error:
+            raise RuntimeError(
+                "The server returned an invalid JSON response."
+            ) from error
 
     except HTTPError as error:
         error_body = error.read().decode(
@@ -78,7 +85,10 @@ def post_form(url, values):
             error_data = json.loads(error_body)
             print(
                 "Server error:",
-                error_data.get("error", "HTTP request rejected"),
+                error_data.get(
+                    "error",
+                    error_data.get("message", "HTTP request rejected")
+                ),
                 flush=True
             )
         except json.JSONDecodeError:
@@ -102,7 +112,7 @@ def get_access_token(config):
             "Missing Zoho client credentials in config.json."
         )
 
-    # Prefer the saved refresh token for unattended runs.
+    # Prefer the refresh token for unattended GitHub Actions runs.
     if TOKEN_FILE.exists():
         tokens = load_json(TOKEN_FILE)
         refresh_token = tokens.get("refresh_token")
@@ -139,13 +149,13 @@ def get_access_token(config):
             print("Access token refreshed successfully.", flush=True)
             return access_token
 
-    # Initial authentication using a fresh authorization code.
+    # Fallback for initial authentication.
+    # Authorization codes are short-lived and generally single-use.
     code = config.get("zoho_authorization_code")
 
     if not code:
         raise RuntimeError(
-            "No refresh token or authorization code is available. "
-            "Generate a fresh Zoho authorization code."
+            "No usable refresh token or authorization code is available."
         )
 
     print("Exchanging Zoho authorization code...", flush=True)
@@ -165,8 +175,8 @@ def get_access_token(config):
 
     if not access_token:
         raise RuntimeError(
-            "Zoho did not issue an access token. Check the code, "
-            "client credentials, scope, and data center. Error: "
+            "Zoho did not issue an access token. Check the authorization "
+            "code, client credentials, scope, and data center. Error: "
             + str(response.get("error", "access_token_missing"))
         )
 
@@ -212,7 +222,9 @@ def get_status(api_key):
     )
 
     with urlopen(request, timeout=30) as response:
-        data = json.loads(response.read().decode("utf-8"))
+        data = json.loads(
+            response.read().decode("utf-8")
+        )
 
     if data.get("stat") != "ok":
         raise RuntimeError(
@@ -268,7 +280,7 @@ def check_monitors(config):
             label = status_label(status)
 
             print(f"Website: {url}", flush=True)
-            print(f"Status: {label}", flush=True)
+            print(f"Status: {label} ({status})", flush=True)
 
             results.append({
                 "name": name,
@@ -348,24 +360,60 @@ def send_status_message(access_token, results, heading):
             "utf-8",
             errors="replace"
         )
+        http_status = response.status
 
-    # Do not print tokens or the full response body.
-    print("Cliq accepted the message request.", flush=True)
+    print(
+        f"Cliq HTTP response: {http_status}",
+        flush=True
+    )
 
-    if response_body:
-        try:
-            response_data = json.loads(response_body)
+    if not response_body.strip():
+        print(
+            "Cliq returned an empty response body.",
+            flush=True
+        )
+        return
 
-            if (
-                isinstance(response_data, dict)
-                and response_data.get("status") == "failure"
-            ):
-                raise RuntimeError(
-                    "Cliq returned a failure status."
-                )
+    try:
+        response_data = json.loads(response_body)
+    except json.JSONDecodeError:
+        raise RuntimeError(
+            "Cliq returned a non-JSON response. "
+            "The message delivery could not be verified."
+        )
 
-        except json.JSONDecodeError:
-            pass
+    if not isinstance(response_data, dict):
+        raise RuntimeError(
+            "Cliq returned an unexpected response format."
+        )
+
+    # Check common API failure indicators without logging credentials
+    # or the complete response body.
+    api_status = str(response_data.get("status", "")).lower()
+    api_code = str(response_data.get("code", "")).lower()
+    api_error = response_data.get("error")
+
+    if (
+        api_status in ("failure", "failed", "error")
+        or api_code in ("failure", "error")
+        or api_error
+    ):
+        error_detail = (
+            response_data.get("message")
+            or api_error
+            or response_data.get("status")
+            or response_data.get("code")
+            or "Unknown Cliq API error"
+        )
+
+        raise RuntimeError(
+            f"Cliq rejected the message: {error_detail}"
+        )
+
+    print(
+        "Cliq message request completed without a reported API error.",
+        flush=True
+    )
 
 
 # --------------------------------------------------
@@ -416,8 +464,8 @@ def main():
     try:
         results, failures = check_monitors(config)
 
-        # Never mistake a failed API check for a website outage.
-        # Never update state from incomplete results.
+        # Incomplete checks must never be reported as website outages.
+        # State is not updated when checks are incomplete.
         if failures or len(results) != len(monitors):
             print(
                 "\nMonitoring results are incomplete. "
@@ -426,8 +474,7 @@ def main():
             )
             return
 
-        # Status 0 (paused), 1 (not checked yet), or an unknown
-        # status is inconclusive. Wait for reliable results.
+        # Only use reliable UP or DOWN results.
         inconclusive = [
             result for result in results
             if result["status"] not in (2, 8, 9)
@@ -446,28 +493,33 @@ def main():
             )
             return
 
-        
         has_failures = any(
             result["status"] in (8, 9)
             for result in results
         )
 
-        # Read the GitHub Actions manual-run checkbox.
+        # Read the manual-run checkbox passed by GitHub Actions.
         send_channel_message = (
-            os.getenv("SEND_CHANNEL_MESSAGE", "false").lower() == "true"
+            os.getenv("SEND_CHANNEL_MESSAGE", "false")
+            .strip()
+            .lower()
+            in ("true", "1", "yes")
         )
 
-        force_channel_message = (
-            os.getenv("FORCE_CHANNEL_MESSAGE", "false").lower() == "true"
+        # GitHub automatically provides this environment variable.
+        is_manual_run = (
+            os.getenv("GITHUB_EVENT_NAME", "") == "workflow_dispatch"
         )
 
-        # Detect whether this is a manual run.
-        is_manual_run = os.getenv("GITHUB_EVENT_NAME") == "workflow_dispatch"
+        print(f"\nManual run: {is_manual_run}", flush=True)
+        print(
+            "Send message checkbox selected: "
+            f"{send_channel_message}",
+            flush=True
+        )
 
         previous_state = load_previous_state()
 
-
-        
         first_run = not previous_state.get("initialized", False)
         previously_had_failures = previous_state.get(
             "had_failures", False
@@ -476,11 +528,12 @@ def main():
         heading = None
 
         if is_manual_run:
-            # Manual run: send a status summary only if checked.
-            if force_channel_message and send_channel_message:
+            # Checked manual runs always send a summary, even if all sites
+            # are UP. Unchecked manual runs never send a message.
+            if send_channel_message:
                 heading = "📋 MANUAL UPTIME CHECK"
         else:
-            # Scheduled run: retain the existing alert behavior.
+            # Scheduled runs keep the normal alert and recovery behavior.
             if has_failures:
                 heading = "🚨 WEBSITE DOWN ALERT"
             elif previously_had_failures:
@@ -488,6 +541,14 @@ def main():
             elif first_run:
                 heading = "Website Uptime Status"
 
+        # Unchecked manual runs leave state completely unchanged.
+        if is_manual_run and not send_channel_message:
+            print(
+                "\nManual run completed. Checkbox was unchecked; "
+                "no message sent and monitoring state unchanged.",
+                flush=True
+            )
+            return
 
         if heading:
             print(
@@ -496,29 +557,20 @@ def main():
             )
 
             access_token = get_access_token(config)
-
-            # If sending fails, execution stops before state is saved.
             send_status_message(access_token, results, heading)
 
-            print("Notification request completed.", flush=True)
-
+            print(
+                "Notification request completed.",
+                flush=True
+            )
         else:
             print(
                 "\nAll sites remain UP. No message is needed.",
                 flush=True
             )
 
-        
-        # An unchecked manual run must not send a message or alter state.
-        if is_manual_run and not force_channel_message:
-            print(
-                "\nManual run completed. Checkbox was unchecked; "
-                "no message sent and monitoring state unchanged.",
-                flush=True
-            )
-            return
-
-        # Save only after successful checks and any required message.
+        # Update state only after complete checks and any required
+        # notification request has completed without an error.
         save_json(
             STATE_FILE,
             {
@@ -533,7 +585,6 @@ def main():
 
         print("Monitoring state saved.", flush=True)
 
-
     except HTTPError as error:
         print(
             f"\nHTTP request failed: {error.code}. "
@@ -545,11 +596,13 @@ def main():
             body = json.loads(
                 error.read().decode("utf-8", errors="replace")
             )
+
             print(
                 "Error code:",
                 body.get("code", body.get("error", "unknown")),
                 flush=True
             )
+
             print(
                 "Error message:",
                 body.get("message", "Request rejected"),
