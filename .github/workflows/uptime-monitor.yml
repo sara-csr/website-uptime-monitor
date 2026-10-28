@@ -4,7 +4,14 @@ name: Website Uptime Monitor
 on:
   schedule:
     - cron: "*/5 * * * *"
+
   workflow_dispatch:
+    inputs:
+      send_message:
+        description: "Send message in channel"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: write
