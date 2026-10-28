@@ -1,0 +1,69 @@
+
+name: Website Uptime Monitor
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: website-uptime-monitor
+  cancel-in-progress: false
+
+jobs:
+  monitor:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Create runtime configuration
+        env:
+          UPTIME_CONFIG_JSON: ${{ secrets.UPTIME_CONFIG_JSON }}
+          ZOHO_TOKENS_JSON: ${{ secrets.ZOHO_TOKENS_JSON }}
+        run: |
+          python - <<'PY'
+          import os
+          from pathlib import Path
+
+          Path("config.json").write_text(
+              os.environ["UPTIME_CONFIG_JSON"],
+              encoding="utf-8"
+          )
+
+          Path("zoho_tokens.json").write_text(
+              os.environ["ZOHO_TOKENS_JSON"],
+              encoding="utf-8"
+          )
+          PY
+
+      - name: Run uptime monitor
+        run: python -u test_connections.py
+
+      - name: Save changed monitoring state
+        run: |
+          if [ -f state.json ]; then
+            git add state.json
+
+            if ! git diff --cached --quiet -- state.json; then
+              git config user.name "github-actions[bot]"
+              git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+              git commit -m "Update uptime monitor state"
+              git push
+            fi
+          fi
+
+      - name: Remove temporary credentials
+        if: always()
+        run: |
+          rm -f config.json zoho_tokens.json
