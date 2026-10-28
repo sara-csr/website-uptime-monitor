@@ -1,0 +1,4 @@
+config.json
+state.json
+monitor.log
+__pycache__/

@@ -1,0 +1,33 @@
+
+{
+"zoho_client_id": "1000.3TA7GOCI0R7FU3CP4FO4KLS8YLIKWU",
+  "zoho_client_secret": "3f6690e9a4799700085e3d5af1eabec1f105175219",
+  "zoho_authorization_code": "1000.8588e00b443b7bf9254d2a77da1631a0.7a359858d98481665f3640cfd0fe385b",
+  "monitors": [
+    {
+      "name": "Juno Insure",
+      "url": "https://app.junoinsure.com/",
+      "api_key": "m803729908-a30704e70e499c41f2084113"
+    },
+    {
+      "name": "HHWL",
+      "url": "https://hormonehealthandweightloss.com/",
+      "api_key": "m803738589-46dc41637198102fe4206f67"
+    },
+    {
+      "name": "MediSpaCover",
+      "url": "https://medispacover.com/",
+      "api_key": "m803729883-eed9f1c21493da2e4b014e8b"
+    },
+    {
+      "name": "Sterile Labs",
+      "url": "https://sterilelabs.com/",
+      "api_key": "m803729922-dbb52cb878e2bbc61a3f425d"
+    },
+    {
+      "name": "WMPG",
+      "url": "https://wmpg.insure/",
+      "api_key": "m803729897-af605eacd63c6b1ea772e3a0"
+    }
+  ]
+}
