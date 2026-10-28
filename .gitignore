@@ -1,4 +1,5 @@
 config.json
-state.json
+zoho_tokens.json
 monitor.log
 __pycache__/
+.env
