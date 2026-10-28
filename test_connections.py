@@ -1,5 +1,6 @@
 
 import json
+import os
 import time
 from pathlib import Path
 from urllib.parse import urlencode
@@ -445,13 +446,28 @@ def main():
             )
             return
 
+        
         has_failures = any(
             result["status"] in (8, 9)
             for result in results
         )
 
+        # Read the GitHub Actions manual-run checkbox.
+        send_channel_message = (
+            os.getenv("SEND_CHANNEL_MESSAGE", "false").lower() == "true"
+        )
+
+        force_channel_message = (
+            os.getenv("FORCE_CHANNEL_MESSAGE", "false").lower() == "true"
+        )
+
+        # Detect whether this is a manual run.
+        is_manual_run = os.getenv("GITHUB_EVENT_NAME") == "workflow_dispatch"
+
         previous_state = load_previous_state()
 
+
+        
         first_run = not previous_state.get("initialized", False)
         previously_had_failures = previous_state.get(
             "had_failures", False
@@ -459,18 +475,19 @@ def main():
 
         heading = None
 
-        if has_failures:
-            # Send this on EVERY run while at least one site
-            # remains down or seems down.
-            heading = "🚨 WEBSITE DOWN ALERT"
+        if is_manual_run:
+            # Manual run: send a status summary only if checked.
+            if force_channel_message and send_channel_message:
+                heading = "📋 MANUAL UPTIME CHECK"
+        else:
+            # Scheduled run: retain the existing alert behavior.
+            if has_failures:
+                heading = "🚨 WEBSITE DOWN ALERT"
+            elif previously_had_failures:
+                heading = "✅ ALL WEBSITES RECOVERED"
+            elif first_run:
+                heading = "Website Uptime Status"
 
-        elif previously_had_failures:
-            # All sites are UP again after a previous failure.
-            heading = "✅ ALL WEBSITES RECOVERED"
-
-        elif first_run:
-            # Send the initial summary once.
-            heading = "Website Uptime Status"
 
         if heading:
             print(
@@ -491,6 +508,16 @@ def main():
                 flush=True
             )
 
+        
+        # An unchecked manual run must not send a message or alter state.
+        if is_manual_run and not force_channel_message:
+            print(
+                "\nManual run completed. Checkbox was unchecked; "
+                "no message sent and monitoring state unchanged.",
+                flush=True
+            )
+            return
+
         # Save only after successful checks and any required message.
         save_json(
             STATE_FILE,
@@ -505,6 +532,7 @@ def main():
         )
 
         print("Monitoring state saved.", flush=True)
+
 
     except HTTPError as error:
         print(
