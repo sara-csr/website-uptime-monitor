@@ -1,0 +1,104 @@
+
+name: Force site down
+
+on:
+  workflow_dispatch:
+    inputs:
+      forced_status:
+        description: "Status to simulate"
+        required: true
+        type: choice
+        options:
+          - "8"
+          - "9"
+        default: "9"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: website-uptime-monitor
+  cancel-in-progress: false
+
+jobs:
+  force-site-down:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+
+    env:
+      SEND_CHANNEL_MESSAGE: "true"
+      FORCE_STATUS: ${{ inputs.forced_status }}
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Create runtime configuration
+        env:
+          UPTIME_CONFIG_JSON: ${{ secrets.UPTIME_CONFIG_JSON }}
+          ZOHO_TOKENS_JSON: ${{ secrets.ZOHO_TOKENS_JSON }}
+        run: |
+          python - <<'PY'
+          import os
+          from pathlib import Path
+
+          Path("config.json").write_text(
+              os.environ["UPTIME_CONFIG_JSON"],
+              encoding="utf-8"
+          )
+
+          Path("zoho_tokens.json").write_text(
+              os.environ["ZOHO_TOKENS_JSON"],
+              encoding="utf-8"
+          )
+          PY
+
+      - name: Create temporary forced-status script
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+
+          source = Path("test_connections.py")
+          target = Path("test_connections_forced.py")
+
+          code = source.read_text(encoding="utf-8")
+
+          original = 'return int(monitors[0]["status"])'
+          replacement = (
+              'return int(os.environ["FORCE_STATUS"])'
+          )
+
+          if code.count(original) != 1:
+              raise SystemExit(
+                  "Could not safely locate the monitor status return "
+                  "statement. No test script was created."
+              )
+
+          code = code.replace(original, replacement, 1)
+
+          target.write_text(code, encoding="utf-8")
+
+          print("Created temporary forced-status script.")
+          print("The original test_connections.py was not modified.")
+          PY
+
+      - name: Run forced-status notification test
+        run: |
+          echo "======================================"
+          echo "FORCED WEBSITE STATUS TEST"
+          echo "Simulated status: $FORCE_STATUS"
+          echo "======================================"
+
+          python -u test_connections_forced.py
+
+      - name: Remove temporary credentials and test files
+        if: always()
+        run: |
+          rm -f config.json
+          rm -f zoho_tokens.json
+          rm -f test_connections_forced.py
